@@ -30,9 +30,6 @@
       "emoji": "🟠"
     }
   ],
-  "price_list_notes": {
-    "Raid Ludra": "Price is discussed with a manager in your ticket"
-  },
   "services": [
     {
       "id": "kinah",
@@ -123,6 +120,30 @@
             "label": "Hard Mode",
             "price": "7$ per run",
             "column": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "ludra_farm",
+      "name": "Ludra Farm",
+      "emoji": "🐉",
+      "description": "Piloted Ludra raid clears. Minimum CP: 200K for Chanter, Cleric and Templar; 210K for all other classes.",
+      "price": "Piloted raid clears",
+      "options": {
+        "title": "Choose Ludra difficulty",
+        "choices": [
+          {
+            "label": "Easy (Pilot)",
+            "price": "$35 per run"
+          },
+          {
+            "label": "Normal (Pilot)",
+            "price": "$60 per run"
+          },
+          {
+            "label": "Hard (Pilot)",
+            "price": "Discuss in your ticket"
           }
         ]
       }
