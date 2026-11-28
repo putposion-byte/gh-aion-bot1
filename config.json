@@ -118,7 +118,7 @@
           },
           {
             "label": "Hard Mode",
-            "price": "7$ per run",
+            "price": "5$ per run",
             "column": 3
           }
         ]
@@ -194,19 +194,19 @@
         "choices": [
           {
             "label": "Stage 1",
-            "price": "3$"
+            "price": "2$"
           },
           {
             "label": "Stage 2",
-            "price": "4$"
+            "price": "3$"
           },
           {
             "label": "Stage 3",
-            "price": "5$"
+            "price": "4$"
           },
           {
             "label": "Stage 4",
-            "price": "6$"
+            "price": "5$"
           }
         ]
       }
