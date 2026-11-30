@@ -139,11 +139,30 @@
           },
           {
             "label": "Normal (Pilot)",
-            "price": "$55 per run"
+            "price": "$50 per run"
           },
           {
             "label": "Hard (Pilot)",
             "price": "Discuss in your ticket"
+          }
+        ]
+      }
+    },
+    {
+      "id": "corroded_decontamination",
+      "name": "Corroded Decontamination",
+      "emoji": "🧪",
+      "description": "Play your own character or have a booster complete the run for you.",
+      "options": {
+        "title": "Choose a play mode",
+        "choices": [
+          {
+            "label": "Self-play",
+            "price": "$35 per run"
+          },
+          {
+            "label": "Pilot",
+            "price": "$25 per run"
           }
         ]
       }
