@@ -614,6 +614,165 @@ async def game_category(guild, key, role):
     return cat
 
 
+async def ensure_community(guild):
+    global join_status
+    if "COMMUNITY" in guild.features:
+        return True
+    if not guild.me.guild_permissions.administrator:
+        join_status = "Community выключен. Discord требует Administrator для активации."
+        print(join_status, flush=True)
+        return False
+    rules = next((ch for ch in guild.text_channels
+                  if re.sub(r"[^a-zа-яё]", "", ch.name.casefold()) in
+                  ("rules", "serverrules", "правила", "правиласервера", "guidelines")
+                  and ch.permissions_for(guild.default_role).view_channel
+                  and ch.permissions_for(guild.default_role).read_message_history
+                  and not ticket_owner_id(ch)), None)
+    if not rules:
+        rules = await guild.create_text_channel("rules", topic="Community rules • https://discord.com/guidelines",
+                                                overwrites=game_access(guild), reason=GAME_REASON)
+    updates = next((ch for ch in guild.text_channels
+                    if ch.topic == "Gear Haven • Discord staff updates"
+                    and not ch.permissions_for(guild.default_role).view_channel), None)
+    if not updates:
+        access = game_access(guild)
+        access[guild.default_role].view_channel = False
+        updates = await guild.create_text_channel("discord-staff-updates",
+                    topic="Gear Haven • Discord staff updates", overwrites=access, reason=GAME_REASON)
+    level = guild.verification_level if guild.verification_level.value >= 1 else discord.VerificationLevel.low
+    updated = await guild.edit(community=True, rules_channel=rules, public_updates_channel=updates,
+                               verification_level=level, explicit_content_filter=discord.ContentFilter.all_members,
+                               reason="Enable Gear Haven Community for game selection")
+    if "COMMUNITY" not in updated.features:
+        join_status = "Discord не подтвердил включение Community."
+        return False
+    return True
+
+
+GAME_QUESTION = "Which games are you interested in?"
+join_status = "Ожидание проверки Discord."
+native_ready = False
+
+
+async def configure_join(client, guild, prices, orders):
+    global join_status, native_ready
+    from discord.http import Route
+
+    def status(message):
+        global join_status
+        join_status = message
+        print(f"GH onboarding: {message}", flush=True)
+
+    perms = guild.me.guild_permissions
+    if not perms.manage_guild or not perms.manage_roles:
+        status("Боту нужны права Manage Server и Manage Roles.")
+        return
+
+    async def request(method="GET", **kwargs):
+        route = Route(method, "/guilds/{guild_id}/onboarding", guild_id=guild.id)
+        return await client.http.request(route, **kwargs)
+
+    groups = {"aion": [base_cfg()["prices_channel_id"], base_cfg()["panel_channel_id"]],
+              "wow": [prices.id, orders.id]}
+    expected = {GAMES[k]: str(game_roles[k]) for k in groups}
+
+    def active(data):
+        for p in data.get("prompts", []):
+            if (data.get("enabled") and p.get("title") == GAME_QUESTION
+                    and p.get("required") and p.get("in_onboarding")
+                    and not p.get("single_select") and p.get("type") == 0
+                    and len(p["options"]) == 2
+                    and all(any(o["title"] == GAMES[k] and o["role_ids"] == [expected[GAMES[k]]]
+                                and set(map(str, groups[k])) <= set(o["channel_ids"])
+                                for o in p["options"]) for k in groups)):
+                return True
+        return False
+
+    current = await request()
+    native_ready = active(current)
+    if not native_ready:
+        prompts = current.get("prompts", [])
+        if any(p["title"] == GAME_QUESTION or any(
+                set(o.get("role_ids", [])) & set(expected.values()) for o in p["options"])
+                for p in prompts):
+            status("Уже есть другой вопрос с этими ролями. Он сохранён без изменений.")
+            return
+        defaults = list(current.get("default_channel_ids", []))
+        writable = 0
+        for ch in guild.text_channels:
+            access = ch.permissions_for(guild.default_role)
+            if (not access.view_channel or ticket_owner_id(ch)
+                    or ch.id == game_channels.get("selector")
+                    or ch.id in groups["aion"] + groups["wow"]
+                    or ch.name.endswith("-archive")):
+                continue
+            if access.send_messages:
+                writable += 1
+            if str(ch.id) not in defaults and not current.get("enabled") and (len(defaults) < 7 or (access.send_messages and writable <= 5)):
+                defaults.append(str(ch.id))
+        # Discord expects flat emoji fields on write. Preserve all original questions.
+        for p in prompts:
+            for option in p["options"]:
+                emoji = option.pop("emoji", None)
+                if emoji:
+                    option.update(emoji_id=emoji.get("id"), emoji_name=emoji.get("name"),
+                                  emoji_animated=bool(emoji.get("animated")))
+        question = dict(id="0", type=0, title=GAME_QUESTION, required=True,
+                        in_onboarding=True, single_select=False, options=[])
+        for num, key in enumerate(groups, 1):
+            question["options"].append(dict(
+                id=str(num), title=GAMES[key], role_ids=[expected[GAMES[key]]],
+                channel_ids=list(map(str, groups[key])), emoji_id=None,
+                emoji_name="⚔️" if key == "aion" else "🛡️", emoji_animated=False,
+                description="Prices and private orders"))
+        payload = dict(prompts=[question, *prompts], enabled=True,
+                       default_channel_ids=defaults,
+                       mode=current.get("mode", 0) if current.get("enabled") else 1)
+        try:
+            await request("PUT", json=payload, reason="Gear Haven game selection before joining")
+        except discord.HTTPException as exc:
+            status(f"Discord отклонил настройку ({exc.status}, {exc.code}). "
+                   f"Общих каналов для переписки: {writable}. {exc.text[:700]}")
+            return
+        native_ready = active(await request())
+    if not native_ready:
+        status("Discord не подтвердил обязательный выбор двух игр при входе.")
+        return
+    status("Discord подтвердил обязательный выбор при входе. Можно выбрать одну игру или обе.")
+    selector = guild.get_channel(game_channels.get("selector", 0))
+    if selector:
+        try:
+            async for msg in selector.history(limit=50):
+                if (msg.author.id == client.user.id and msg.embeds
+                        and msg.embeds[0].title == GAME_QUESTION and msg.components):
+                    await msg.edit(embed=discord.Embed(title=GAME_QUESTION, colour=0x5865F2,
+                        description="To change your games, open **Channels & Roles** at the top of the server. "
+                                    "You can select AION 2, WoW: Forever, or both."), view=None)
+        except discord.HTTPException as exc:
+            print(f"Old selector update failed: {exc}", flush=True)
+
+
+async def setup_join(client, guild):
+    global join_status
+    try:
+        if not await ensure_community(guild):
+            return
+        join_status = "Community включён. Проверка игровых каналов."
+        prices = discord.utils.get(guild.text_channels, topic="Gear Haven • wow-prices")
+        orders = discord.utils.get(guild.text_channels, topic="Gear Haven • wow-orders")
+        if not prices or not orders or not all(
+                safe_game_role(guild.get_role(game_roles.get(k, 0))) for k in GAMES):
+            join_status = "Community включён. Не найдены игровые роли или каналы WoW."
+            return
+        await configure_join(client, guild, prices, orders)
+    except discord.HTTPException as exc:
+        join_status = f"Discord {exc.status} / {exc.code}: {exc.text[:700]}"
+    except Exception as exc:
+        join_status = f"Ошибка настройки: {type(exc).__name__}: {str(exc)[:300]}"
+    finally:
+        print(join_status, flush=True)
+
+
 async def setup_games(guild):
     if guild is None:
         return
@@ -755,12 +914,8 @@ class ShopBot(discord.Client):
         channel = member.guild.get_channel(cfg().get("greet_channel_id") or 0)
         if member.guild.id == GH:
             if channel:
-                selector = game_channels.get("selector")
-                where = f" Change your selection anytime in <#{selector}>." if selector else ""
-                await channel.send(f"👋 Welcome to Gear Haven, {member.mention}! "
-                                   "Choose one or both games below." + where,
-                                   view=game_buttons(), delete_after=300,
-                                   allowed_mentions=discord.AllowedMentions(users=[member]))
+                await channel.send(f"👋 Welcome to Gear Haven, {member.mention}!",
+                                   delete_after=60, allowed_mentions=discord.AllowedMentions(users=[member]))
             return
         role = member.guild.get_role(cfg().get("auto_role_id") or 0)  # роль новичку, AION 2
         if role:
@@ -787,6 +942,9 @@ class ShopBot(discord.Client):
                     print(f"GH game setup error: {exc!r}", flush=True)
                     if attempt < 2:
                         await asyncio.sleep(20 * (attempt + 1))
+            guild = self.get_guild(GH)
+            if guild:
+                await setup_join(self, guild)
         finally:
             self._setting_up_games = False
 
@@ -800,6 +958,9 @@ class ShopBot(discord.Client):
         print(f"Click: {interaction.user} -> {cid}", flush=True)
         if interaction.guild_id == GH and cid.startswith("games:"):
             key = cid.split(":", 1)[1]
+            if key in GAMES and native_ready:
+                await interaction.response.send_message("Open Channels & Roles to change your games.", ephemeral=True)
+                return
             if key in GAMES:
                 await select_game(interaction, key)
             elif key == "quote":
@@ -911,6 +1072,18 @@ async def handle_ticket(interaction: discord.Interaction, cid: str):
 
 
 bot = ShopBot()
+
+
+@bot.tree.command(name="game_status", description="Check Community and game selection at join")
+@app_commands.guild_only()
+async def game_status_cmd(interaction: discord.Interaction):
+    use_guild(interaction.guild_id)
+    if interaction.guild_id != GH or not is_staff(interaction.user):
+        await interaction.response.send_message("Staff only.", ephemeral=True)
+        return
+    community = "включён" if "COMMUNITY" in interaction.guild.features else "выключен"
+    await interaction.response.send_message(f"Community — {community}\n{join_status}",
+                                            ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.tree.command(name="panel", description="Post the order panel in this channel")
