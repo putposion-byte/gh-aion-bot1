@@ -806,12 +806,11 @@ async def prepare_shop(guild):
 
 # Native game cards use guild emoji IDs. Never replace the question or its options.
 LOGO_SOURCES = {
-    "AION 2": ("gh_aion2", (
-        "https://fizz-download.playnccdn.com/lg/file/aion2/download/19960f81749-087a4cef-52ed-46b9-836e-f85db96221eb",
-        "https://fizz-download.playnccdn.com/download/v2/buckets/preorder/files/19983f1e23e-bcbbb7d1-38ae-4480-955d-a21b998d1b59")),
-    "WoW: Forever": ("gh_wowforever", (
-        "https://bnetcmsus-a.akamaihd.net/cms/gallery/j3/J3RLTCKOODJ51789169243964.png",
-        "https://wow.zamimg.com/uploads/blog/images/55186-classic-announced-at-blizzcon-warcraft-forever.png")),
+    "AION 2": ("gh_aion2_square", (
+        "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/0c/4b/05/0c4b054b-f674-77a7-17bb-dc0d75e406cd/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/0x0ss-85.jpg",
+        "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/0c/4b/05/0c4b054b-f674-77a7-17bb-dc0d75e406cd/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/128x128bb.jpg")),
+    "WoW: Forever": ("gh_wow_w", (
+        "https://cdn.raiderio.net/images/events/team-logos/game_wow_default.png",)),
 }
 logo_status = "Логотипы — идёт проверка."
 
@@ -819,7 +818,7 @@ logo_status = "Логотипы — идёт проверка."
 async def logo_bytes(session, title):
     import aiohttp
     for source in LOGO_SOURCES[title][1]:
-        params = {"url": source, "w": "128", "h": "128", "fit": "contain", "output": "png"}
+        params = {"url": source, "w": "128", "h": "128", "fit": "cover", "trim": "6", "output": "png"}
         for url, query in (("https://wsrv.nl/", params), (source, None)):
             try:
                 async with session.get(url, params=query, allow_redirects=False) as response:
