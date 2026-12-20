@@ -737,5 +737,26 @@ async def on_app_error(interaction: discord.Interaction, error: app_commands.App
     raise error
 
 
+def run_bot():
+    token = load_token()
+    backoff = 300
+    while True:
+        try:
+            bot.run(token)
+            return
+        except discord.HTTPException as exc:
+            if exc.status != 429:
+                raise
+            try:
+                retry_after = float(exc.response.headers.get("Retry-After", "0"))
+            except (TypeError, ValueError):
+                retry_after = 0
+            delay = max(backoff, retry_after)
+            print(f"Discord API rate limit (429): retrying in {delay:.0f}s", flush=True)
+            time.sleep(delay)
+            bot.clear()
+            backoff = min(backoff * 2, 1800)
+
+
 if __name__ == "__main__":
-    bot.run(load_token())
+    run_bot()
