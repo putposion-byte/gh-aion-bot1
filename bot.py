@@ -401,6 +401,29 @@ PANEL_STATE_PATH = BASE_DIR / "data" / "panel.json"
 AUTO_CLOSE_SECONDS = 24 * 60 * 60  # сколько завершённый тикет висит у персонала
 
 
+def grouped_play_mode_prices(choices: list[dict]) -> str | None:
+    """Summarize only when every option has both modes at the same prices."""
+    modes = ("Self-play", "Pilot")
+    prices: dict[str, set[str]] = {mode: set() for mode in modes}
+    seen: dict[str, set[str]] = {}
+    for option in choices:
+        name, sep, suffix = option["label"].rpartition(" (")
+        mode = suffix.removesuffix(")")
+        price = option.get("price")
+        if not (name and sep and suffix.endswith(")") and mode in prices and price):
+            return None
+        available = seen.setdefault(name, set())
+        if mode in available:
+            return None
+        available.add(mode)
+        prices[mode].add(price)
+    if not seen or any(len(available) != len(modes) for available in seen.values()):
+        return None
+    if any(len(prices[mode]) != 1 for mode in modes):
+        return None
+    return " · ".join(f"{mode}: **{next(iter(prices[mode]))}**" for mode in modes)
+
+
 def build_prices_embed() -> discord.Embed:
     """Прайс из config.json: услуги и их варианты с ценами."""
     embed = discord.Embed(title="💰 Price list", colour=accent())
@@ -409,7 +432,11 @@ def build_prices_embed() -> discord.Embed:
         title = f"{s.get('emoji', '')} {s['name']}"
         choices = s.get("options", {}).get("choices", [])
         price = "\n".join(f"**{line}**" for line in s.get("price", "on request").split("\n"))
-        if any(o.get("price") for o in choices) and not any(o.get("column") for o in choices):
+        group_label = s.get("price_list_group_label")
+        grouped = grouped_play_mode_prices(choices) if group_label else None
+        if grouped:
+            wide.append((title, f"{group_label}: {grouped}", False))
+        elif any(o.get("price") for o in choices) and not any(o.get("column") for o in choices):
             # свои цены у вариантов, без колонок — компактный список «Stage 1 · 4$»
             wide.append((title, "\n".join(f"{o['label']} · **{o.get('price') or s.get('price', 'on request')}**"
                                           for o in choices), False))

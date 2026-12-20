@@ -82,7 +82,6 @@
       "name": "Dungeon",
       "emoji": "🏰",
       "description": "Legacy expedition runs. Choose a dungeon and play mode.",
-      "price": "Self-play $3 · Pilot $1.50 per run",
       "options": {
         "title": "Choose a dungeon and play mode",
         "choices": [
@@ -143,7 +142,8 @@
             "price": "$1.50 per run"
           }
         ]
-      }
+      },
+      "price_list_group_label": "All legacy dungeons"
     },
     {
       "id": "cradle_of_nihility",
@@ -261,29 +261,45 @@
       "id": "transcendence",
       "name": "Arcanis or Deus",
       "emoji": "✨",
-      "description": "Transcendence boost, stages 1-4.",
-      "price": "on request",
+      "description": "Shattered Arcanis or Deus clears, Stages 1–4. Choose a stage and play mode.",
       "options": {
-        "title": "Choose a stage",
+        "title": "Choose a stage and play mode",
         "choices": [
           {
-            "label": "Stage 1",
-            "price": "2$"
+            "label": "Stage 1 (Self-play)",
+            "price": "$3 per run"
           },
           {
-            "label": "Stage 2",
-            "price": "3$"
+            "label": "Stage 1 (Pilot)",
+            "price": "$1.50 per run"
           },
           {
-            "label": "Stage 3",
-            "price": "4$"
+            "label": "Stage 2 (Self-play)",
+            "price": "$3 per run"
           },
           {
-            "label": "Stage 4",
-            "price": "5$"
+            "label": "Stage 2 (Pilot)",
+            "price": "$1.50 per run"
+          },
+          {
+            "label": "Stage 3 (Self-play)",
+            "price": "$3 per run"
+          },
+          {
+            "label": "Stage 3 (Pilot)",
+            "price": "$1.50 per run"
+          },
+          {
+            "label": "Stage 4 (Self-play)",
+            "price": "$3 per run"
+          },
+          {
+            "label": "Stage 4 (Pilot)",
+            "price": "$1.50 per run"
           }
         ]
-      }
+      },
+      "price_list_group_label": "All stages (1–4)"
     },
     {
       "id": "submerged_life_temple",
