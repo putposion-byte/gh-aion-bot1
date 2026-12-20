@@ -317,7 +317,7 @@ async def create_ticket(interaction: discord.Interaction, service: dict, mode: s
                                                            attach_files=True, read_message_history=True)
 
     channel = await guild.create_text_channel(
-        name=f"{'wow' if mode == 'quote' else c.get('ticket_name_prefix', 'ticket')}-{slug(user.name)}",
+        name=f"{'wow' if mode == 'quote' or 'wow_details' in service else c.get('ticket_name_prefix', 'ticket')}-{slug(user.name)}",
         category=category,
         overwrites=overwrites,
         topic=f"ticket:{user.id}:{service['id']}:{mode}",
@@ -333,7 +333,8 @@ async def create_ticket(interaction: discord.Interaction, service: dict, mode: s
         f"Customer: {user.mention} {staff_ping}",
         f"**Selected:** {option['label']}" if option else "",
         f"**Price:** {price}",
-        f"**Payment:** {payment}" if mode != "quote" else "Tell us your realm, faction, level and what you need.",
+        service.get("wow_details") or (f"**Payment:** {payment}" if mode != "quote" else
+                                       "Tell us your realm, faction, level and what you need."),
     ]
     lines = [line for line in lines if line]
     lines.append("-# A manager will reply soon. When your order is done, press «Order completed».")
@@ -795,7 +796,7 @@ async def prepare_shop(guild):
         shop_status = f"Проверка игровых разделов, попытка {attempt + 1}."
         try:
             await setup_games(guild)
-            shop_status = "Игровые разделы проверены."
+            shop_status = "Разделы проверены. WoW — 5 услуг, Quick Order и Bulk Order."
             return True
         except Exception as exc:
             shop_status = f"Игровые разделы: {type(exc).__name__} — {str(exc)[:320]}"
@@ -923,6 +924,138 @@ async def initialize_gh(client, guild):
             await sync_logos(client, guild)
 
 
+WOW_SERVICES = {
+    "raid": ("⚔️", "Raid", "Which raid, difficulty and how many runs?"),
+    "level": ("📈", "Boost Leveling", "What are your current and target levels?"),
+    "gold": ("💰", "Gold", "How much gold do you need?"),
+    "kits": ("🧰", "Profession Kits", "Which profession and skill range do you need?"),
+    "honor": ("🏅", "Honor Farming", "How much Honor do you want to earn?"),
+}
+wow_order_lock = asyncio.Lock()
+
+
+def wow_panel():
+    view = ui.LayoutView(timeout=None)
+    box = ui.Container(accent_colour=0xE5AD45)
+    box.add_item(ui.TextDisplay(
+        "## Gear Haven • WoW: Forever\n"
+        "Raid boosts, leveling, gold, profession kits and Honor farming."))
+    box.add_item(ui.Separator())
+    box.add_item(ui.Section("**First time here?**\n-# See how ordering works.",
+                            accessory=ui.Button(label="Info", emoji="ℹ️", custom_id="wow:info")))
+    reviews = next(s["button"]["url"] for s in base_cfg()["panel"]["sections"]
+                   if s.get("button", {}).get("label") == "Reviews")
+    box.add_item(ui.Section("⭐ **Customer reviews**\n-# See what our customers say.",
+                            accessory=ui.Button(label="Reviews", emoji="⭐", url=reviews)))
+    box.add_item(ui.Separator())
+    box.add_item(ui.TextDisplay("## Choose a service"))
+    row = ui.ActionRow()
+    for key, (emoji, title, _) in WOW_SERVICES.items():
+        row.add_item(ui.Button(label=title, emoji=emoji, custom_id=f"wow:service:{key}"))
+    box.add_item(row)
+    box.add_item(ui.Separator())
+    box.add_item(ui.ActionRow(
+        ui.Button(label="Quick Order", emoji="⚡", style=discord.ButtonStyle.success, custom_id="wow:fast"),
+        ui.Button(label="Bulk Order", emoji="📦", custom_id="wow:bulk")))
+    view.add_item(box)
+    return view
+
+
+def wow_component_ids(items):
+    for item in items:
+        data = item if isinstance(item, dict) else item.to_dict()
+        if data.get("custom_id"):
+            yield data["custom_id"]
+        yield from wow_component_ids(data.get("components", ()))
+
+
+async def sync_wow_shop(prices, orders):
+    panel = None
+    async for msg in orders.history(limit=100):
+        if msg.author.id != orders.guild.me.id:
+            continue
+        ids = set(wow_component_ids(msg.components))
+        if "wow:fast" in ids or "games:quote" in ids or (
+                msg.embeds and msg.embeds[0].title == "WoW: Forever • Orders"):
+            panel = msg
+            break
+    if panel is None:
+        panel = await orders.send(view=wow_panel())
+    elif "wow:service:honor" not in set(wow_component_ids(panel.components)):
+        panel = await panel.edit(content=None, embeds=[], attachments=[], view=wow_panel())
+    required = {"wow:fast", "wow:bulk"} | {f"wow:service:{key}" for key in WOW_SERVICES}
+    if not required.issubset(set(wow_component_ids(panel.components))):
+        raise RuntimeError("WoW order buttons missing")
+    title = "WoW: Forever • Prices"
+    body = "Please open a ticket to confirm the price."
+    link = ui.View(timeout=None)
+    link.add_item(ui.Button(label="Go to orders", emoji="🎫", url=panel.jump_url))
+    embed = discord.Embed(title=title, description=body, colour=0xE5AD45)
+    async for msg in prices.history(limit=100):
+        if msg.author.id == prices.guild.me.id and msg.embeds and msg.embeds[0].title == title:
+            if msg.embeds[0].description != body or not any(
+                    getattr(btn, "url", None) == panel.jump_url
+                    for row in msg.components for btn in getattr(row, "children", ())):
+                await msg.edit(embed=embed, view=link)
+            return
+    await prices.send(embed=embed, view=link)
+
+
+async def handle_wow(i, cid):
+    if not any(r.id == game_roles.get("wow") for r in i.user.roles) and not is_staff(i.user):
+        await i.response.send_message("Select WoW: Forever in Channels & Roles first.", ephemeral=True)
+        return
+    action = cid.split(":", 1)[1]
+    if action == "info":
+        await i.response.send_message(
+            "**How to order**\n1. Pick a service or use **Bulk Order** for multiple services or runs.\n"
+            "2. Open a private ticket and share your realm, faction and goals.\n"
+            "3. A manager will confirm the price and timing before payment.",
+            ephemeral=True)
+        return
+    if action in ("fast", "bulk"):
+        bulk = action == "bulk"
+        view = ui.View(timeout=300)
+        view.add_item(ui.Select(custom_id=f"wow:pick:{action}",
+            placeholder="Select one or more services" if bulk else "Select a service",
+            min_values=1, max_values=len(WOW_SERVICES) if bulk else 1,
+            options=[discord.SelectOption(label=label, emoji=emoji, value=key)
+                     for key, (emoji, label, _) in WOW_SERVICES.items()]))
+        await i.response.send_message(f"**{MODE_NAMES[action]}** — select to open your private ticket.",
+                                      view=view, ephemeral=True, delete_after=300)
+        return
+    if action.startswith("service:"):
+        key = action.split(":")[1]
+        if key not in WOW_SERVICES:
+            return
+        emoji, title, question = WOW_SERVICES[key]
+        view = ui.View(timeout=300)
+        view.add_item(ui.Button(label="Open ticket", emoji="🎫", style=discord.ButtonStyle.success,
+                                custom_id=f"wow:open:{key}"))
+        await i.response.send_message(f"**{emoji} {title}**\n{question}\nAsk for a price in your private ticket.",
+                                      view=view, ephemeral=True, delete_after=300)
+        return
+    if action.startswith("open:"):
+        mode, keys = "fast", [action.split(":")[1]]
+    elif action in ("pick:fast", "pick:bulk"):
+        mode, keys = action.split(":")[1], i.data.get("values", [])
+    else:
+        return
+    if not keys or any(k not in WOW_SERVICES for k in keys) or (mode == "fast" and len(keys) != 1):
+        await i.response.send_message("Please select a service again.", ephemeral=True)
+        return
+    await i.response.defer(ephemeral=True, thinking=True)
+    labels = [WOW_SERVICES[k][1] for k in keys]
+    details = ["Please share your **realm and faction**."]
+    if mode == "bulk":
+        details.append("Include the quantity or number of runs for each service.")
+    details.extend(f"• **{WOW_SERVICES[k][1]}** — {WOW_SERVICES[k][2]}" for k in keys)
+    service = {"id": "wow-" + "-".join(keys), "name": "WoW: Forever", "emoji": "🛡️",
+               "price": "To be confirmed in this ticket", "wow_details": "\n".join(details)}
+    async with wow_order_lock:
+        await create_ticket(i, service, mode, {"label": ", ".join(labels)}, None)
+
+
 async def setup_games(guild):
     if guild is None:
         return
@@ -954,18 +1087,7 @@ async def setup_games(guild):
         prices = await game_channel(guild, "wow-prices", wow, wow_cat)
         orders = await game_channel(guild, "wow-orders", wow, wow_cat)
         game_channels["wow"] = prices.id
-        order_view = ui.View(timeout=None)
-        order_view.add_item(ui.Button(label="Request a quote", emoji="🎫",
-                                      custom_id="games:quote", style=discord.ButtonStyle.success))
-        await panel_once(orders, "WoW: Forever • Orders",
-                         "Open a private ticket. Tell us your realm, faction, character level "
-                         "and what you need. We’ll confirm the price and timing before payment.",
-                         order_view, 0xE5AD45)
-        link = ui.View(timeout=None)
-        link.add_item(ui.Button(label="Go to orders", url=orders.jump_url))
-        await panel_once(prices, "WoW: Forever • Prices",
-                         "Prices are available on request. Get a personal quote in " + orders.mention + ".",
-                         link, 0xE5AD45)
+        await sync_wow_shop(prices, orders)
         aion_cat = await game_category(guild, "aion", aion)
         # Move only the two configured public shop channels. Keep existing overrides.
         for field in ("prices_channel_id", "panel_channel_id"):
@@ -1090,6 +1212,9 @@ class ShopBot(discord.Client):
         use_guild(interaction.guild_id)
         cid = (interaction.data or {}).get("custom_id", "")
         print(f"Click: {interaction.user} -> {cid}", flush=True)
+        if interaction.guild_id == GH and cid.startswith("wow:"):
+            await handle_wow(interaction, cid)
+            return
         if interaction.guild_id == GH and cid.startswith("games:"):
             key = cid.split(":", 1)[1]
             if key in GAMES and native_ready:
