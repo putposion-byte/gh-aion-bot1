@@ -649,6 +649,7 @@ async def ensure_community(guild):
     return True
 
 
+GAME_CAPTIONS = {"AION 2": "Dungeon & Raid Boosts", "WoW: Forever": "Leveling & Dungeon Boosts"}
 GAME_QUESTION = "Which games are you interested in?"
 join_status = "Подключение к серверу…"
 shop_status = "Проверка игровых разделов ещё не началась."
@@ -726,7 +727,7 @@ async def configure_join(client, guild, prices, orders):
                 id=str(num), title=GAMES[key], role_ids=[expected[GAMES[key]]],
                 channel_ids=list(map(str, groups[key])), emoji_id=None,
                 emoji_name="⚔️" if key == "aion" else "🛡️", emoji_animated=False,
-                description="Prices and private orders"))
+                description=GAME_CAPTIONS[GAMES[key]]))
         payload = dict(prompts=[question, *prompts], enabled=True,
                        default_channel_ids=defaults,
                        mode=current.get("mode", 0) if current.get("enabled") else 1)
@@ -878,7 +879,11 @@ async def sync_logos(client, guild):
                                                                reason="Gear Haven game selection logos")
         wanted = {t: str(e.id) for t, e in icons.items()}
         latest = await onboarding()
-        if attached(latest) != wanted:
+        def matches(data):
+            return attached(data) == wanted and all(
+                o.get("description") == GAME_CAPTIONS[o["title"]] for o in cards(data))
+
+        if not matches(latest):
             if latest["prompts"] != original["prompts"]:
                 raise RuntimeError("Вопросы изменились во время загрузки, повторите проверку.")
             targets = cards(latest)
@@ -886,16 +891,17 @@ async def sync_logos(client, guild):
                 for option in prompt["options"]:
                     emoji = option.pop("emoji", None)
                     if any(option is target for target in targets):
+                        option["description"] = GAME_CAPTIONS[option["title"]]
                         icon = icons[option["title"]]
                         option.update(emoji_id=str(icon.id), emoji_name=icon.name, emoji_animated=False)
                     elif emoji:
                         option.update(emoji_id=emoji.get("id"), emoji_name=emoji.get("name"),
                                       emoji_animated=bool(emoji.get("animated")))
             await onboarding("PUT", json={"prompts": latest["prompts"]},
-                             reason="Show game logos on both Gear Haven onboarding cards")
-            if attached(await onboarding()) != wanted:
-                raise RuntimeError("Discord не подтвердил оба логотипа.")
-        logo_status = "Логотипы подтверждены Discord — " + " ".join(str(e) for e in icons.values())
+                             reason="Update game card captions and preserve game logos")
+            if not matches(await onboarding()):
+                raise RuntimeError("Discord не подтвердил логотипы и подписи.")
+        logo_status = "Логотипы и подписи подтверждены Discord — " + " ".join(str(e) for e in icons.values())
     except discord.HTTPException as exc:
         logo_status = f"Логотипы — Discord {exc.status}/{exc.code}: {exc.text[:380]}"
     except Exception as exc:
