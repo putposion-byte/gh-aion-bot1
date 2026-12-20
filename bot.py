@@ -573,7 +573,7 @@ class ShopBot(discord.Client):
         use_guild(member.guild.id)
         if member.bot:
             return
-        role = member.guild.get_role(cfg().get("auto_role_id") or 0)  # роль новичку, например Buyer
+        role = member.guild.get_role(cfg().get("auto_role_id") or 0)  # роль новичку, AION 2
         if role:
             try:
                 await member.add_roles(role, reason="Auto role for new member")
@@ -586,6 +586,31 @@ class ShopBot(discord.Client):
 
     async def on_ready(self):
         print(f"Bot started as {self.user} (id {self.user.id})")
+        # One-time GH migration. The original role ID preserves assignments and overrides.
+        guild = self.get_guild(1102499892259192875)
+        if guild is None or getattr(self, "_migrating_buyer", False):
+            return
+        buyer = guild.get_role(1561085138144723027)
+        if buyer is None or "buyer" not in buyer.name.casefold():
+            return
+        self._migrating_buyer = True
+        try:
+            roles = await guild.fetch_roles()
+            buyer = discord.utils.get(roles, id=1561085138144723027)
+            if not buyer or "buyer" not in buyer.name.casefold() or buyer.managed:
+                return
+            if any(r.name.strip().casefold() == "aion 2" for r in roles):
+                print("GH migration skipped: AION 2 already exists", flush=True)
+                return
+            if not any(r.name.strip().casefold() == "wow: forever" for r in roles):
+                await guild.create_role(name="WoW: Forever", permissions=discord.Permissions.none(),
+                                        reason="GH game roles")
+            await buyer.edit(name="AION 2", reason="GH game roles: rename Buyer")
+            print("GH game roles migrated", flush=True)
+        except discord.HTTPException as exc:
+            print(f"GH role migration failed: {exc}", flush=True)
+        finally:
+            self._migrating_buyer = False
 
     async def on_interaction(self, interaction: discord.Interaction):
         """Все кнопки панели и тикетов обрабатываются здесь по custom_id,
