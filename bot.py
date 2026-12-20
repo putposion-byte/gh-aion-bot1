@@ -614,6 +614,61 @@ async def game_category(guild, key, role):
     return cat
 
 
+async def shared_announcements(guild):
+    # Prefer the original public channel, including emoji-prefixed names.
+    channels = await guild.fetch_channels()
+    public = []
+    old = []
+    for ch in channels:
+        if not isinstance(ch, discord.TextChannel) or ticket_owner_id(ch):
+            continue
+        name = re.sub(r"[^a-zа-яё0-9]+", "", ch.name.casefold())
+        if name in ("announcements", "announcement", "объявления", "анонсы", "news", "новости"):
+            permissions = ch.permissions_for(guild.default_role)
+            if permissions.view_channel and permissions.read_message_history:
+                public.append((name != "announcements", ch.position, ch.id, ch))
+        if (ch.name in ("aion-announcements", "wow-announcements")
+                and ch.topic == f"Gear Haven • {ch.name}"):
+            old.append(ch)
+    # Reuse a bot-created channel only if it has no history to disclose.
+    common = min(public)[-1] if public else None
+    if common is None:
+        for ch in old:
+            if ch.last_message_id or ch.threads or not ch.permissions_for(guild.me).read_message_history:
+                continue
+            if [msg async for msg in ch.history(limit=1)]:
+                continue
+            common = await ch.edit(name="📢-announcements", category=None,
+                                   topic="Gear Haven • Announcements",
+                                   overwrites=game_access(guild), reason=GAME_REASON)
+            break
+    if common is None:
+        common = await guild.create_text_channel("📢-announcements", position=1,
+                                                 topic="Gear Haven • Announcements",
+                                                 overwrites=game_access(guild), reason=GAME_REASON)
+    if not common.permissions_for(guild.default_role).view_channel:
+        raise RuntimeError("Shared announcements channel is not visible")
+    print(f"Shared announcements: {common.id}", flush=True)
+    for ch in old:
+        if ch.id == common.id:
+            continue
+        # Keep all posts in their original audience. Do not delete channels or messages.
+        populated = bool(ch.last_message_id or ch.threads)
+        if not populated:
+            if not ch.permissions_for(guild.me).read_message_history:
+                continue
+            populated = bool([msg async for msg in ch.history(limit=1)])
+        access = ch.overwrites
+        if not populated:
+            role = guild.get_role(game_roles[ch.name.split("-")[0]])
+            if role:
+                access.setdefault(role, discord.PermissionOverwrite()).view_channel = False
+        for entry in access.values():
+            entry.send_messages = False
+        await ch.edit(name=ch.name + "-archive", overwrites=access,
+                      topic=f"Archived • New announcements in {common.mention}", reason=GAME_REASON)
+
+
 async def setup_games(guild):
     if guild is None:
         return
@@ -634,6 +689,10 @@ async def setup_games(guild):
         if not safe_game_role(wow) or wow.name != GAMES["wow"] or wow.permissions.value:
             raise RuntimeError("Check GH WoW role permissions")
         game_roles.update(aion=aion.id, wow=wow.id)
+        try:
+            await shared_announcements(guild)
+        except Exception as exc:
+            print(f"Shared announcements setup failed: {exc!r}", flush=True)
         selector = await game_channel(guild, "choose-your-game")
         await panel_once(selector, "Which games are you interested in?",
                          "⚔️ **AION 2**  ·  Dungeons, raids and character progression\n"
@@ -642,7 +701,6 @@ async def setup_games(guild):
                          "Your other selection stays the same.", game_buttons(), 0x5865F2)
         game_channels["selector"] = selector.id
         wow_cat = await game_category(guild, "wow", wow)
-        await game_channel(guild, "wow-announcements", wow, wow_cat)
         prices = await game_channel(guild, "wow-prices", wow, wow_cat)
         orders = await game_channel(guild, "wow-orders", wow, wow_cat)
         game_channels["wow"] = prices.id
@@ -659,7 +717,6 @@ async def setup_games(guild):
                          "Prices are available on request. Get a personal quote in " + orders.mention + ".",
                          link, 0xE5AD45)
         aion_cat = await game_category(guild, "aion", aion)
-        await game_channel(guild, "aion-announcements", aion, aion_cat)
         # Move only the two configured public shop channels. Keep existing overrides.
         for field in ("prices_channel_id", "panel_channel_id"):
             ch = guild.get_channel(base_cfg()[field])
