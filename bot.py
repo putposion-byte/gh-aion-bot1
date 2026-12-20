@@ -164,7 +164,7 @@ def build_panel() -> tuple[ui.LayoutView, discord.File | None]:
 
 # ---------------------------------------------------------------- order flow
 
-MODE_NAMES = {"fast": "Quick Order", "bulk": "Bulk Order"}
+MODE_NAMES = {"fast": "Quick Order", "bulk": "Bulk Order", "quote": "Custom quote"}
 
 
 async def vanish(message_or_interaction, delay: float):
@@ -317,7 +317,7 @@ async def create_ticket(interaction: discord.Interaction, service: dict, mode: s
                                                            attach_files=True, read_message_history=True)
 
     channel = await guild.create_text_channel(
-        name=f"{c.get('ticket_name_prefix', 'ticket')}-{slug(user.name)}",
+        name=f"{'wow' if mode == 'quote' else c.get('ticket_name_prefix', 'ticket')}-{slug(user.name)}",
         category=category,
         overwrites=overwrites,
         topic=f"ticket:{user.id}:{service['id']}:{mode}",
@@ -333,7 +333,7 @@ async def create_ticket(interaction: discord.Interaction, service: dict, mode: s
         f"Customer: {user.mention} {staff_ping}",
         f"**Selected:** {option['label']}" if option else "",
         f"**Price:** {price}",
-        f"**Payment:** {payment}",
+        f"**Payment:** {payment}" if mode != "quote" else "Tell us your realm, faction, level and what you need.",
     ]
     lines = [line for line in lines if line]
     lines.append("-# A manager will reply soon. When your order is done, press «Order completed».")
@@ -514,6 +514,187 @@ async def sync_panel(client: discord.Client):
 
 # ---------------------------------------------------------------- bot
 
+# Game selection for the main GH server only.
+GH = 1102499892259192875
+AION_ROLE = 1561085138144723027
+GAMES = {"aion": "AION 2", "wow": "WoW: Forever"}
+GAME_REASON = "Gear Haven game selection"
+game_lock = asyncio.Lock()
+game_roles = {}
+game_channels = {}
+
+
+def game_buttons():
+    view = ui.View(timeout=None)
+    for key, emoji, style in (("aion", "⚔️", discord.ButtonStyle.primary),
+                              ("wow", "🛡️", discord.ButtonStyle.success)):
+        view.add_item(ui.Button(label=GAMES[key], emoji=emoji, style=style,
+                                custom_id=f"games:{key}"))
+    return view
+
+
+def safe_game_role(role):
+    if not role or not role.is_assignable() or role.is_default():
+        return False
+    p = role.permissions
+    return not any(getattr(p, flag, False) for flag in (
+        "administrator", "manage_guild", "manage_roles", "manage_channels",
+        "manage_messages", "manage_webhooks", "kick_members", "ban_members",
+        "moderate_members", "view_audit_log", "manage_threads", "mention_everyone",
+        "manage_nicknames", "manage_events", "manage_expressions"))
+
+
+async def select_game(i, key):
+    await i.response.defer(ephemeral=True, thinking=True)
+    guild = i.guild
+    try:
+        async with game_lock:
+            role = guild.get_role(game_roles.get(key, 0))
+            if not safe_game_role(role) or role.name != GAMES[key]:
+                await i.followup.send("Game selection is unavailable. Please contact a manager.", ephemeral=True)
+                return
+            member = await guild.fetch_member(i.user.id)
+            if role in member.roles:
+                await member.remove_roles(role, reason="Member opted out of " + role.name)
+                result = f"Removed **{role.name}**. Click again to restore it."
+            else:
+                await member.add_roles(role, reason="Member selected " + role.name)
+                result = f"Added **{role.name}**."
+                if key in game_channels:
+                    result += f" Open <#{game_channels[key]}>."
+        await i.followup.send(result, ephemeral=True)
+    except discord.HTTPException as exc:
+        print(f"Game role error: {exc}", flush=True)
+        await i.followup.send("Could not update your role. Please contact a manager.", ephemeral=True)
+
+
+def game_access(guild, role=None):
+    read = discord.PermissionOverwrite(view_channel=True, read_message_history=True)
+    access = {guild.default_role: discord.PermissionOverwrite(
+        view_channel=role is None, send_messages=False, read_message_history=True,
+        create_public_threads=False, create_private_threads=False, send_messages_in_threads=False)}
+    if role:
+        access[role] = read
+    for rid in set(base_cfg()["ping_role_ids"] + [base_cfg()["staff_role_id"]]):
+        staff = guild.get_role(rid)
+        if staff:
+            access[staff] = discord.PermissionOverwrite(view_channel=True, send_messages=True,
+                                                         read_message_history=True)
+    access[guild.me] = discord.PermissionOverwrite(view_channel=True, send_messages=True,
+                                                   read_message_history=True, embed_links=True,
+                                                   manage_channels=True, manage_roles=True)
+    return access
+
+
+async def game_channel(guild, name, role=None, category=None):
+    marker = f"Gear Haven • {name}"
+    ch = discord.utils.get(guild.text_channels, topic=marker)
+    if ch is None:
+        options = {"position": 0} if category is None else {}
+        ch = await guild.create_text_channel(name, topic=marker, category=category,
+                                             overwrites=game_access(guild, role),
+                                             reason=GAME_REASON, **options)
+    if not role and not ch.permissions_for(guild.default_role).view_channel:
+        raise RuntimeError("Game selector must be public")
+    return ch
+
+
+async def panel_once(ch, title, body, view, colour):
+    async for msg in ch.history(limit=50):
+        if msg.author.id == ch.guild.me.id and msg.embeds and msg.embeds[0].title == title:
+            return
+    await ch.send(embed=discord.Embed(title=title, description=body, colour=colour), view=view)
+
+
+async def game_category(guild, key, role):
+    cat = discord.utils.get(guild.categories, name=GAMES[key])
+    if cat is None:
+        cat = await guild.create_category(GAMES[key], overwrites=game_access(guild, role),
+                                          reason=GAME_REASON)
+    return cat
+
+
+async def setup_games(guild):
+    if guild is None:
+        return
+    async with game_lock:
+        roles = await guild.fetch_roles()
+        aion = discord.utils.get(roles, id=AION_ROLE)
+        if not safe_game_role(aion) or not guild.me.guild_permissions.manage_roles:
+            raise RuntimeError("Check GH bot role hierarchy and Manage Roles")
+        if aion.name != GAMES["aion"]:
+            if "buyer" not in aion.name.casefold() or discord.utils.get(roles, name=GAMES["aion"]):
+                raise RuntimeError("Unexpected GH Buyer role")
+            aion = await aion.edit(name=GAMES["aion"], reason=GAME_REASON)
+        matches = [r for r in roles if r.name.casefold() == GAMES["wow"].casefold()]
+        if len(matches) > 1:
+            raise RuntimeError("Ambiguous WoW roles")
+        wow = matches[0] if matches else await guild.create_role(
+            name=GAMES["wow"], permissions=discord.Permissions.none(), reason=GAME_REASON)
+        if not safe_game_role(wow) or wow.name != GAMES["wow"] or wow.permissions.value:
+            raise RuntimeError("Check GH WoW role permissions")
+        game_roles.update(aion=aion.id, wow=wow.id)
+        selector = await game_channel(guild, "choose-your-game")
+        await panel_once(selector, "Which games are you interested in?",
+                         "⚔️ **AION 2**  ·  Dungeons, raids and character progression\n"
+                         "🛡️ **WoW: Forever**  ·  Services and custom orders\n\n"
+                         "Choose one or both games below. Click a game again to hide its channels. "
+                         "Your other selection stays the same.", game_buttons(), 0x5865F2)
+        game_channels["selector"] = selector.id
+        wow_cat = await game_category(guild, "wow", wow)
+        await game_channel(guild, "wow-announcements", wow, wow_cat)
+        prices = await game_channel(guild, "wow-prices", wow, wow_cat)
+        orders = await game_channel(guild, "wow-orders", wow, wow_cat)
+        game_channels["wow"] = prices.id
+        order_view = ui.View(timeout=None)
+        order_view.add_item(ui.Button(label="Request a quote", emoji="🎫",
+                                      custom_id="games:quote", style=discord.ButtonStyle.success))
+        await panel_once(orders, "WoW: Forever • Orders",
+                         "Open a private ticket. Tell us your realm, faction, character level "
+                         "and what you need. We’ll confirm the price and timing before payment.",
+                         order_view, 0xE5AD45)
+        link = ui.View(timeout=None)
+        link.add_item(ui.Button(label="Go to orders", url=orders.jump_url))
+        await panel_once(prices, "WoW: Forever • Prices",
+                         "Prices are available on request. Get a personal quote in " + orders.mention + ".",
+                         link, 0xE5AD45)
+        aion_cat = await game_category(guild, "aion", aion)
+        await game_channel(guild, "aion-announcements", aion, aion_cat)
+        # Move only the two configured public shop channels. Keep existing overrides.
+        for field in ("prices_channel_id", "panel_channel_id"):
+            ch = guild.get_channel(base_cfg()[field])
+            if not isinstance(ch, discord.TextChannel) or ticket_owner_id(ch):
+                raise RuntimeError(f"Missing GH shop channel: {field}")
+            if field == "prices_channel_id":
+                game_channels["aion"] = ch.id
+            if ch.category_id != aion_cat.id:
+                await ch.edit(category=aion_cat, sync_permissions=False, reason=GAME_REASON)
+            for target in (guild.me, aion, *[guild.get_role(rid)
+                            for rid in base_cfg()["ping_role_ids"]], guild.default_role):
+                if target is None:
+                    continue
+                entry = ch.overwrites_for(target)
+                entry.view_channel = target != guild.default_role
+                if entry.view_channel:
+                    entry.read_message_history = True
+                if target == guild.me:
+                    entry.send_messages = entry.embed_links = True
+                if entry != ch.overwrites_for(target):
+                    await ch.set_permissions(target, overwrite=entry, reason=GAME_REASON)
+        # Check the actual Discord response, including overrides after the moves.
+        live = {ch.id: ch for ch in await guild.fetch_channels()}
+        if not live[selector.id].permissions_for(guild.default_role).view_channel:
+            raise RuntimeError("Selector not visible to new members")
+        for rid, channels in ((aion, [base_cfg()["prices_channel_id"], base_cfg()["panel_channel_id"]]),
+                              (wow, [prices.id, orders.id])):
+            for channel_id in channels:
+                channel = live[channel_id]
+                if (channel.permissions_for(guild.default_role).view_channel
+                        or not channel.permissions_for(rid).view_channel):
+                    raise RuntimeError(f"Unexpected game access on {channel_id}")
+        print("GH game selector and both shops ready", flush=True)
+
+
 class ShopBot(discord.Client):
     def __init__(self):
         intents = discord.Intents.default()
@@ -573,6 +754,16 @@ class ShopBot(discord.Client):
         use_guild(member.guild.id)
         if member.bot:
             return
+        channel = member.guild.get_channel(cfg().get("greet_channel_id") or 0)
+        if member.guild.id == GH:
+            if channel:
+                selector = game_channels.get("selector")
+                where = f" Change your selection anytime in <#{selector}>." if selector else ""
+                await channel.send(f"👋 Welcome to Gear Haven, {member.mention}! "
+                                   "Choose one or both games below." + where,
+                                   view=game_buttons(), delete_after=300,
+                                   allowed_mentions=discord.AllowedMentions(users=[member]))
+            return
         role = member.guild.get_role(cfg().get("auto_role_id") or 0)  # роль новичку, AION 2
         if role:
             try:
@@ -586,31 +777,20 @@ class ShopBot(discord.Client):
 
     async def on_ready(self):
         print(f"Bot started as {self.user} (id {self.user.id})")
-        # One-time GH migration. The original role ID preserves assignments and overrides.
-        guild = self.get_guild(1102499892259192875)
-        if guild is None or getattr(self, "_migrating_buyer", False):
+        if getattr(self, "_setting_up_games", False):
             return
-        buyer = guild.get_role(1561085138144723027)
-        if buyer is None or "buyer" not in buyer.name.casefold():
-            return
-        self._migrating_buyer = True
+        self._setting_up_games = True
         try:
-            roles = await guild.fetch_roles()
-            buyer = discord.utils.get(roles, id=1561085138144723027)
-            if not buyer or "buyer" not in buyer.name.casefold() or buyer.managed:
-                return
-            if any(r.name.strip().casefold() == "aion 2" for r in roles):
-                print("GH migration skipped: AION 2 already exists", flush=True)
-                return
-            if not any(r.name.strip().casefold() == "wow: forever" for r in roles):
-                await guild.create_role(name="WoW: Forever", permissions=discord.Permissions.none(),
-                                        reason="GH game roles")
-            await buyer.edit(name="AION 2", reason="GH game roles: rename Buyer")
-            print("GH game roles migrated", flush=True)
-        except discord.HTTPException as exc:
-            print(f"GH role migration failed: {exc}", flush=True)
+            for attempt in range(3):
+                try:
+                    await setup_games(self.get_guild(GH))
+                    break
+                except Exception as exc:
+                    print(f"GH game setup error: {exc!r}", flush=True)
+                    if attempt < 2:
+                        await asyncio.sleep(20 * (attempt + 1))
         finally:
-            self._migrating_buyer = False
+            self._setting_up_games = False
 
     async def on_interaction(self, interaction: discord.Interaction):
         """Все кнопки панели и тикетов обрабатываются здесь по custom_id,
@@ -620,6 +800,19 @@ class ShopBot(discord.Client):
         use_guild(interaction.guild_id)
         cid = (interaction.data or {}).get("custom_id", "")
         print(f"Click: {interaction.user} -> {cid}", flush=True)
+        if interaction.guild_id == GH and cid.startswith("games:"):
+            key = cid.split(":", 1)[1]
+            if key in GAMES:
+                await select_game(interaction, key)
+            elif key == "quote":
+                if not any(r.id == game_roles.get("wow") for r in interaction.user.roles) and not is_staff(interaction.user):
+                    await interaction.response.send_message("Select WoW: Forever first.", ephemeral=True)
+                    return
+                await interaction.response.defer(ephemeral=True, thinking=True)
+                service = {"id": "wow-forever", "name": "WoW: Forever", "emoji": "🛡️",
+                           "price": "Quote on request"}
+                await create_ticket(interaction, service, "quote", None, None)
+            return
         if cid.startswith("panel:"):
             await handle_panel(interaction, cid)
         elif cid.startswith("ticket:"):
