@@ -804,6 +804,106 @@ async def prepare_shop(guild):
             await asyncio.sleep(3 * (attempt + 1))
 
 
+# Native game cards use guild emoji IDs. Never replace the question or its options.
+LOGO_SOURCES = {
+    "AION 2": ("gh_aion2", (
+        "https://fizz-download.playnccdn.com/lg/file/aion2/download/19960f81749-087a4cef-52ed-46b9-836e-f85db96221eb",
+        "https://fizz-download.playnccdn.com/download/v2/buckets/preorder/files/19983f1e23e-bcbbb7d1-38ae-4480-955d-a21b998d1b59")),
+    "WoW: Forever": ("gh_wowforever", (
+        "https://bnetcmsus-a.akamaihd.net/cms/gallery/j3/J3RLTCKOODJ51789169243964.png",
+        "https://wow.zamimg.com/uploads/blog/images/55186-classic-announced-at-blizzcon-warcraft-forever.png")),
+}
+logo_status = "Логотипы — идёт проверка."
+
+
+async def logo_bytes(session, title):
+    import aiohttp
+    for source in LOGO_SOURCES[title][1]:
+        params = {"url": source, "w": "128", "h": "128", "fit": "contain", "output": "png"}
+        for url, query in (("https://wsrv.nl/", params), (source, None)):
+            try:
+                async with session.get(url, params=query, allow_redirects=False) as response:
+                    if response.status != 200:
+                        continue
+                    data = bytearray()
+                    async for chunk in response.content.iter_chunked(16384):
+                        data.extend(chunk)
+                        if len(data) > 256 * 1024:
+                            break
+                    if len(data) <= 256 * 1024 and data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
+                        return bytes(data)
+            except (aiohttp.ClientError, asyncio.TimeoutError):
+                continue
+    raise RuntimeError(f"Не удалось загрузить изображение {title}.")
+
+
+async def sync_logos(client, guild):
+    import aiohttp
+    from discord.http import Route
+    global logo_status
+
+    async def onboarding(method="GET", **kwargs):
+        return await client.http.request(Route(method, "/guilds/{guild_id}/onboarding",
+                                               guild_id=guild.id), **kwargs)
+
+    def cards(data):
+        matches = [p for p in data.get("prompts", []) if p.get("title") == GAME_QUESTION
+                   and p.get("in_onboarding") and len(p["options"]) == 2
+                   and {o["title"] for o in p["options"]} == set(LOGO_SOURCES)]
+        if len(matches) != 1:
+            raise RuntimeError("Не найден однозначный вопрос выбора игр.")
+        return matches[0]["options"]
+
+    def attached(data):
+        return {o["title"]: str((o.get("emoji") or {}).get("id") or o.get("emoji_id"))
+                for o in cards(data)}
+
+    try:
+        logo_status = "Логотипы — загрузка."
+        original = await onboarding()
+        cards(original)
+        existing = await guild.fetch_emojis()
+        icons = {}
+        for title, (name, _) in LOGO_SOURCES.items():
+            found = [e for e in existing if e.name == name and not e.managed and e.available and not e.roles]
+            if len(found) > 1:
+                raise RuntimeError(f"Несколько эмодзи с именем {name}.")
+            if found:
+                icons[title] = found[0]
+        missing = [title for title in LOGO_SOURCES if title not in icons]
+        if missing:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
+                files = await asyncio.gather(*(logo_bytes(session, t) for t in missing))
+            for title, data in zip(missing, files):
+                icons[title] = await guild.create_custom_emoji(name=LOGO_SOURCES[title][0], image=data,
+                                                               reason="Gear Haven game selection logos")
+        wanted = {t: str(e.id) for t, e in icons.items()}
+        latest = await onboarding()
+        if attached(latest) != wanted:
+            if latest["prompts"] != original["prompts"]:
+                raise RuntimeError("Вопросы изменились во время загрузки, повторите проверку.")
+            targets = cards(latest)
+            for prompt in latest["prompts"]:
+                for option in prompt["options"]:
+                    emoji = option.pop("emoji", None)
+                    if any(option is target for target in targets):
+                        icon = icons[option["title"]]
+                        option.update(emoji_id=str(icon.id), emoji_name=icon.name, emoji_animated=False)
+                    elif emoji:
+                        option.update(emoji_id=emoji.get("id"), emoji_name=emoji.get("name"),
+                                      emoji_animated=bool(emoji.get("animated")))
+            await onboarding("PUT", json={"prompts": latest["prompts"]},
+                             reason="Show game logos on both Gear Haven onboarding cards")
+            if attached(await onboarding()) != wanted:
+                raise RuntimeError("Discord не подтвердил оба логотипа.")
+        logo_status = "Логотипы подтверждены Discord — " + " ".join(str(e) for e in icons.values())
+    except discord.HTTPException as exc:
+        logo_status = f"Логотипы — Discord {exc.status}/{exc.code}: {exc.text[:380]}"
+    except Exception as exc:
+        logo_status = f"Логотипы — {str(exc)[:240]}"
+    print(logo_status, flush=True)
+
+
 async def initialize_gh(client, guild):
     global join_status
     if guild is None or setup_lock.locked():
@@ -813,7 +913,9 @@ async def initialize_gh(client, guild):
         if community and shop:
             await setup_join(client, guild)
         elif community:
-            join_status = "Community включён. Выбор игры не настроен из-за ошибки разделов."
+            join_status = "Community включён. Ошибка проверки разделов."
+        if community:
+            await sync_logos(client, guild)
 
 
 async def setup_games(guild):
@@ -1111,14 +1213,18 @@ async def game_status_cmd(interaction: discord.Interaction, retry: bool = False)
         return
     await interaction.response.defer(ephemeral=True, thinking=True)
     guild = interaction.guild
-    if retry and not setup_lock.locked() and not native_ready and interaction.user.guild_permissions.administrator:
-        await initialize_gh(bot, guild)
+    if retry and not setup_lock.locked() and interaction.user.guild_permissions.administrator:
+        if native_ready:
+            async with setup_lock:
+                await sync_logos(bot, guild)
+        else:
+            await initialize_gh(bot, guild)
     try:
         live = await bot.fetch_guild(GH)
         community = "включён" if "COMMUNITY" in live.features else "выключен"
     except discord.HTTPException as exc:
         community = f"нет ответа Discord ({exc.code})"
-    report = f"Community — {community}\n{join_status}\n{shop_status}"
+    report = f"Community — {community}\n{logo_status}\n{join_status}\n{shop_status}"
     await interaction.followup.send(report[:1900], ephemeral=True,
                                     allowed_mentions=discord.AllowedMentions.none())
 
