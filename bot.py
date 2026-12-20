@@ -650,7 +650,9 @@ async def ensure_community(guild):
 
 
 GAME_QUESTION = "Which games are you interested in?"
-join_status = "Ожидание проверки Discord."
+join_status = "Подключение к серверу…"
+shop_status = "Проверка игровых разделов ещё не началась."
+setup_lock = asyncio.Lock()
 native_ready = False
 
 
@@ -755,8 +757,6 @@ async def configure_join(client, guild, prices, orders):
 async def setup_join(client, guild):
     global join_status
     try:
-        if not await ensure_community(guild):
-            return
         join_status = "Community включён. Проверка игровых каналов."
         prices = discord.utils.get(guild.text_channels, topic="Gear Haven • wow-prices")
         orders = discord.utils.get(guild.text_channels, topic="Gear Haven • wow-orders")
@@ -771,6 +771,49 @@ async def setup_join(client, guild):
         join_status = f"Ошибка настройки: {type(exc).__name__}: {str(exc)[:300]}"
     finally:
         print(join_status, flush=True)
+
+
+async def prepare_community(guild):
+    global join_status
+    join_status = "Проверяю Community и служебные каналы…"
+    try:
+        ready = await ensure_community(guild)
+        if ready:
+            join_status = "Community включён. Подготовка вопроса при входе…"
+        return ready
+    except discord.HTTPException as exc:
+        join_status = f"Community: Discord {exc.status} / {exc.code} — {exc.text[:500]}"
+    except Exception as exc:
+        join_status = f"Community: {type(exc).__name__} — {str(exc)[:250]}"
+    return False
+
+
+async def prepare_shop(guild):
+    global shop_status
+    for attempt in range(3):
+        shop_status = f"Проверка игровых разделов, попытка {attempt + 1}."
+        try:
+            await setup_games(guild)
+            shop_status = "Игровые разделы проверены."
+            return True
+        except Exception as exc:
+            shop_status = f"Игровые разделы: {type(exc).__name__} — {str(exc)[:320]}"
+            print(shop_status, flush=True)
+            if isinstance(exc, (RuntimeError, discord.Forbidden, discord.NotFound)) or attempt == 2:
+                return False
+            await asyncio.sleep(3 * (attempt + 1))
+
+
+async def initialize_gh(client, guild):
+    global join_status
+    if guild is None or setup_lock.locked():
+        return
+    async with setup_lock:
+        community, shop = await asyncio.gather(prepare_community(guild), prepare_shop(guild))
+        if community and shop:
+            await setup_join(client, guild)
+        elif community:
+            join_status = "Community включён. Выбор игры не настроен из-за ошибки разделов."
 
 
 async def setup_games(guild):
@@ -930,23 +973,7 @@ class ShopBot(discord.Client):
 
     async def on_ready(self):
         print(f"Bot started as {self.user} (id {self.user.id})")
-        if getattr(self, "_setting_up_games", False):
-            return
-        self._setting_up_games = True
-        try:
-            for attempt in range(3):
-                try:
-                    await setup_games(self.get_guild(GH))
-                    break
-                except Exception as exc:
-                    print(f"GH game setup error: {exc!r}", flush=True)
-                    if attempt < 2:
-                        await asyncio.sleep(20 * (attempt + 1))
-            guild = self.get_guild(GH)
-            if guild:
-                await setup_join(self, guild)
-        finally:
-            self._setting_up_games = False
+        await initialize_gh(self, self.get_guild(GH))
 
     async def on_interaction(self, interaction: discord.Interaction):
         """Все кнопки панели и тикетов обрабатываются здесь по custom_id,
@@ -1076,14 +1103,24 @@ bot = ShopBot()
 
 @bot.tree.command(name="game_status", description="Check Community and game selection at join")
 @app_commands.guild_only()
-async def game_status_cmd(interaction: discord.Interaction):
+@app_commands.describe(retry="Retry Community and onboarding setup (administrators only)")
+async def game_status_cmd(interaction: discord.Interaction, retry: bool = False):
     use_guild(interaction.guild_id)
     if interaction.guild_id != GH or not is_staff(interaction.user):
         await interaction.response.send_message("Staff only.", ephemeral=True)
         return
-    community = "включён" if "COMMUNITY" in interaction.guild.features else "выключен"
-    await interaction.response.send_message(f"Community — {community}\n{join_status}",
-                                            ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    guild = interaction.guild
+    if retry and not setup_lock.locked() and not native_ready and interaction.user.guild_permissions.administrator:
+        await initialize_gh(bot, guild)
+    try:
+        live = await bot.fetch_guild(GH)
+        community = "включён" if "COMMUNITY" in live.features else "выключен"
+    except discord.HTTPException as exc:
+        community = f"нет ответа Discord ({exc.code})"
+    report = f"Community — {community}\n{join_status}\n{shop_status}"
+    await interaction.followup.send(report[:1900], ephemeral=True,
+                                    allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.tree.command(name="panel", description="Post the order panel in this channel")
