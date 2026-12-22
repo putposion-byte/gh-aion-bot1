@@ -176,10 +176,10 @@
       "id": "ludra_farm",
       "name": "Ludra Farm",
       "emoji": "🐉",
-      "description": "Piloted clears only. Choose your difficulty.",
-      "price": "Piloted raid clears",
+      "description": "Piloted clears on all difficulties. Hard Self-play is also available.",
+      "price": "Piloted raid clears / Hard Self-play",
       "options": {
-        "title": "Choose Ludra difficulty",
+        "title": "Choose Ludra difficulty and play mode",
         "choices": [
           {
             "label": "Easy (Pilot)",
@@ -192,6 +192,10 @@
           {
             "label": "Hard (Pilot)",
             "price": "$70 per run · Cleric/Chanter 230K+ CP · Others 250K+ CP · Below: custom quote in ticket"
+          },
+          {
+            "label": "Hard (Self-play)",
+            "price": "$100 per run"
           }
         ]
       }
