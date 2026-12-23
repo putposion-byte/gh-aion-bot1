@@ -683,7 +683,7 @@ async def configure_join(client, guild, prices, orders):
     def active(data):
         for p in data.get("prompts", []):
             if (data.get("enabled") and p.get("title") == GAME_QUESTION
-                    and p.get("required") and p.get("in_onboarding")
+                    and (p.get("required") or time.time() < GAME_REQUIRED_AT) and p.get("in_onboarding")
                     and not p.get("single_select") and p.get("type") == 0
                     and len(p["options"]) == 2
                     and all(any(o["title"] == GAMES[k] and o["role_ids"] == [expected[GAMES[k]]]
@@ -908,6 +908,64 @@ async def sync_logos(client, guild):
     except Exception as exc:
         logo_status = f"Логотипы — {str(exc)[:240]}"
     print(logo_status, flush=True)
+
+
+# A fixed UTC deadline prevents reconnects from restarting the one-hour window.
+GAME_REQUIRED_AT = 1798054453
+game_window_status = "Проверка обязательности выбора игры…"
+
+
+async def set_game_required(client, required):
+    from discord.http import Route
+
+    async def read():
+        data = await client.http.request(Route("GET", "/guilds/{guild_id}/onboarding", guild_id=GH))
+        matches = [p for p in data["prompts"] if p["title"] == GAME_QUESTION
+                   and p.get("in_onboarding") and len(p["options"]) == 2
+                   and {o["title"] for o in p["options"]} == set(GAMES.values())
+                   and any(str(AION_ROLE) in o["role_ids"] for o in p["options"])]
+        if not data["enabled"] or len(matches) != 1:
+            raise RuntimeError("Не найден активный вопрос выбора игр.")
+        return data["prompts"], matches[0]
+
+    prompts, target = await read()
+    if target["required"] == required:
+        return
+    target["required"] = required
+    for p in prompts:
+        for option in p["options"]:
+            emoji = option.pop("emoji", None)
+            if emoji:
+                option.update(emoji_id=emoji.get("id"), emoji_name=emoji.get("name"),
+                              emoji_animated=bool(emoji.get("animated")))
+    if not required and time.time() >= GAME_REQUIRED_AT:
+        return
+    await client.http.request(Route("PUT", "/guilds/{guild_id}/onboarding", guild_id=GH),
+                              json={"prompts": prompts}, reason="GH temporary game choice window")
+    _, check = await read()
+    if check["id"] != target["id"] or check["required"] != required:
+        raise RuntimeError("Discord не подтвердил изменение.")
+
+
+async def game_window(client):
+    global game_window_status, join_status, native_ready
+    while True:
+        try:
+            async with setup_lock:
+                required = time.time() >= GAME_REQUIRED_AT
+                await set_game_required(client, required)
+                native_ready = True
+                game_window_status = ("Выбор игры снова обязателен." if required else
+                                      f"Выбор игры можно пропустить до <t:{GAME_REQUIRED_AT}:T>.")
+                join_status = game_window_status
+                print(game_window_status, flush=True)
+            if required:
+                return
+            await asyncio.sleep(max(0, GAME_REQUIRED_AT - time.time()))
+        except Exception as exc:
+            game_window_status = f"Выбор игры — {str(exc)[:280]}"
+            print(game_window_status, flush=True)
+            await asyncio.sleep(min(60, max(1, GAME_REQUIRED_AT - time.time())) if not required else 60)
 
 
 async def initialize_gh(client, guild):
@@ -1202,6 +1260,8 @@ class ShopBot(discord.Client):
 
     async def on_ready(self):
         print(f"Bot started as {self.user} (id {self.user.id})")
+        if self.get_guild(GH) and time.time() < GAME_REQUIRED_AT + 86400 and not hasattr(self, "_gh_window"):
+            self._gh_window = asyncio.create_task(game_window(self))
         await initialize_gh(self, self.get_guild(GH))
 
     async def on_interaction(self, interaction: discord.Interaction):
@@ -1394,7 +1454,11 @@ async def game_status_cmd(interaction: discord.Interaction, retry: bool = False)
         community = "включён" if "COMMUNITY" in live.features else "выключен"
     except discord.HTTPException as exc:
         community = f"нет ответа Discord ({exc.code})"
-    report = f"Community — {community}\n{logo_status}\n{join_status}\n{shop_status}"
+    if hasattr(bot, "_gh_window"):
+        report_window = game_window_status
+    else:
+        report_window = join_status
+    report = f"Community — {community}\n{logo_status}\n{report_window}\n{shop_status}"
     await interaction.followup.send(report[:1900], ephemeral=True,
                                     allowed_mentions=discord.AllowedMentions.none())
 
