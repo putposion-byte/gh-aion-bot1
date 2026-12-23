@@ -1333,6 +1333,46 @@ async def handle_ticket(interaction: discord.Interaction, cid: str):
 bot = ShopBot()
 
 
+@bot.tree.command(name="boost_check", description="Check server boost readiness and optionally issue a limited invite")
+@app_commands.guild_only()
+@app_commands.default_permissions(administrator=True)
+@app_commands.describe(uses="Количество входов по ссылке. Без этого параметра только проверка.",
+                       invite_only="Подтверждаю, что в настройках доступа выбран Invite Only")
+async def boost_check(i: discord.Interaction, uses: app_commands.Range[int, 1, 100] = None,
+                      invite_only: bool = False):
+    if i.guild_id != GH or not i.user.guild_permissions.administrator:
+        await i.response.send_message("Только для администратора GH.", ephemeral=True)
+        return
+    await i.response.defer(ephemeral=True, thinking=True)
+    guild = i.guild
+    lines = []
+    try:
+        live = await bot.fetch_guild(GH)
+        age = live.nsfw_level.value
+        lines.append(f"Бустов сейчас — {live.premium_subscription_count}, уровень {live.premium_tier}.")
+        lines.append(f"Возрастная категория Discord — {live.nsfw_level.name}.")
+        lines.append("Заявки и сторонние анти-рейд боты автоматически не проверены.")
+        channel = guild.get_channel(base_cfg().get("greet_channel_id") or 0)
+        if age not in (0, 2):
+            lines.append("Проверьте возрастное ограничение сервера. Ссылка не создана.")
+        elif {"INVITES_DISABLED", "DISCOVERABLE", "MEMBER_APPLICATION_IN_GUILD"} & set(live.features) or live.invites_paused():
+            lines.append("Проверьте режим доступа и приостановку приглашений. Ссылка не создана.")
+        elif (not isinstance(channel, discord.TextChannel) or channel.is_nsfw()
+              or ticket_owner_id(channel) or not channel.permissions_for(guild.default_role).view_channel
+              or not channel.permissions_for(guild.me).create_instant_invite):
+            lines.append("Общий канал приветствий недоступен для приглашений.")
+        elif not uses or not invite_only:
+            lines.append(f"Канал — {channel.mention}. Проверьте Доступ → Invite Only. "
+                         "Для новой ссылки укажите uses и invite_only: True.")
+        else:
+            link = await channel.create_invite(max_age=3600, max_uses=uses, temporary=False,
+                                               unique=True, reason=f"GH admin {i.user.id} limited invite")
+            lines.append(f"{channel.mention} · 1 час · до {uses} входов\n{link.url}")
+    except discord.HTTPException as exc:
+        lines.append(f"Ошибка Discord {exc.status}/{exc.code}. Проверьте права бота.")
+    await i.followup.send("\n".join(lines), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
 @bot.tree.command(name="game_status", description="Check Community and game selection at join")
 @app_commands.guild_only()
 @app_commands.describe(retry="Retry Community and onboarding setup (administrators only)")
