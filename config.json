@@ -339,6 +339,27 @@
           }
         ]
       }
+    },
+    {
+      "id": "personal_coaching",
+      "name": "Personal Coaching",
+      "emoji": "🎯",
+      "price": "$30 per session",
+      "description": "Get a one-on-one character review and a personalized upgrade plan.\n• Gear, stat rerolls, passives and Manastones\n• Arcana combinations and upgrade priorities\n• Stigmas, level 20+ skills, rotation and optional macro setup\n• Genus stats and how to spend shards and Kinah\n• Three additional ways to improve your stats\n• Live Q&A about your character and the game",
+      "options": {
+        "title": "Choose your class",
+        "choices": [
+          {
+            "label": "Ranger"
+          },
+          {
+            "label": "Sorcerer"
+          },
+          {
+            "label": "Gladiator"
+          }
+        ]
+      }
     }
   ],
   "panel": {
