@@ -191,11 +191,11 @@
           },
           {
             "label": "Hard (Pilot)",
-            "price": "$70 per run · Cleric/Chanter 230K+ CP · Others 250K+ CP · Below: custom quote in ticket"
+            "price": "$50 per run · Cleric/Chanter 230K+ CP · Others 250K+ CP · Below: custom quote in ticket"
           },
           {
             "label": "Hard (Self-play)",
-            "price": "$100 per run"
+            "price": "$70 per run"
           }
         ]
       }
