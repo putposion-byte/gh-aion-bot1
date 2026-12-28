@@ -709,7 +709,7 @@ async def configure_join(client, guild, prices, orders):
     def active(data):
         for p in data.get("prompts", []):
             if (data.get("enabled") and p.get("title") == GAME_QUESTION
-                    and (p.get("required") or time.time() < GAME_REQUIRED_AT) and p.get("in_onboarding")
+                    and ((p.get("required") and p.get("in_onboarding")) or time.time() < GAME_REQUIRED_AT)
                     and not p.get("single_select") and p.get("type") == 0
                     and len(p["options"]) == 2
                     and all(any(o["title"] == GAMES[k] and o["role_ids"] == [expected[GAMES[k]]]
@@ -875,7 +875,7 @@ async def sync_logos(client, guild):
 
     def cards(data):
         matches = [p for p in data.get("prompts", []) if p.get("title") == GAME_QUESTION
-                   and p.get("in_onboarding") and len(p["options"]) == 2
+                   and len(p["options"]) == 2
                    and {o["title"] for o in p["options"]} == set(LOGO_SOURCES)]
         if len(matches) != 1:
             raise RuntimeError("Не найден однозначный вопрос выбора игр.")
@@ -937,7 +937,7 @@ async def sync_logos(client, guild):
 
 
 # A fixed UTC deadline prevents reconnects from restarting the one-hour window.
-GAME_REQUIRED_AT = 1798054453
+GAME_REQUIRED_AT = 1798453188
 game_window_status = "Проверка обязательности выбора игры…"
 
 
@@ -947,7 +947,7 @@ async def set_game_required(client, required):
     async def read():
         data = await client.http.request(Route("GET", "/guilds/{guild_id}/onboarding", guild_id=GH))
         matches = [p for p in data["prompts"] if p["title"] == GAME_QUESTION
-                   and p.get("in_onboarding") and len(p["options"]) == 2
+                   and len(p["options"]) == 2
                    and {o["title"] for o in p["options"]} == set(GAMES.values())
                    and any(str(AION_ROLE) in o["role_ids"] for o in p["options"])]
         if not data["enabled"] or len(matches) != 1:
@@ -955,8 +955,11 @@ async def set_game_required(client, required):
         return data["prompts"], matches[0]
 
     prompts, target = await read()
-    if target["required"] == required:
+    if required and time.time() > GAME_REQUIRED_AT + 86400 and target["in_onboarding"]:
         return
+    if target["required"] == required and target["in_onboarding"] == required:
+        return
+    target["in_onboarding"] = required
     target["required"] = required
     for p in prompts:
         for option in p["options"]:
@@ -969,7 +972,7 @@ async def set_game_required(client, required):
     await client.http.request(Route("PUT", "/guilds/{guild_id}/onboarding", guild_id=GH),
                               json={"prompts": prompts}, reason="GH temporary game choice window")
     _, check = await read()
-    if check["id"] != target["id"] or check["required"] != required:
+    if check["id"] != target["id"] or check["required"] != required or check["in_onboarding"] != required:
         raise RuntimeError("Discord не подтвердил изменение.")
 
 
@@ -982,7 +985,7 @@ async def game_window(client):
                 await set_game_required(client, required)
                 native_ready = True
                 game_window_status = ("Выбор игры снова обязателен." if required else
-                                      f"Выбор игры можно пропустить до <t:{GAME_REQUIRED_AT}:T>.")
+                                      f"Выбор игры скрыт при входе до <t:{GAME_REQUIRED_AT}:T>.")
                 join_status = game_window_status
                 print(game_window_status, flush=True)
             if required:
@@ -1286,7 +1289,7 @@ class ShopBot(discord.Client):
 
     async def on_ready(self):
         print(f"Bot started as {self.user} (id {self.user.id})")
-        if self.get_guild(GH) and time.time() < GAME_REQUIRED_AT + 86400 and not hasattr(self, "_gh_window"):
+        if self.get_guild(GH) and not hasattr(self, "_gh_window"):
             self._gh_window = asyncio.create_task(game_window(self))
         await initialize_gh(self, self.get_guild(GH))
 
