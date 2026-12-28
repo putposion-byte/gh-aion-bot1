@@ -33,6 +33,7 @@
   "services": [
     {
       "id": "kinah",
+      "hide_from_price_list": true,
       "name": "Kinah",
       "emoji": "💰",
       "description": "Fast Kinah delivery.",
@@ -67,15 +68,15 @@
       "id": "gear_score",
       "name": "Gear Score",
       "emoji": "🛡️",
-      "description": "Gear Score boost from 0 to 3000.",
-      "price": "0 - 3000 GS\nPrice is discussed with a manager in your ticket"
+      "description": "Gear Score boost from 0 to 4000.",
+      "price": "0 - 4000 GS\nPrice is discussed with a manager in your ticket"
     },
     {
       "id": "battle_power",
-      "name": "Battle Power",
+      "name": "Combat Power",
       "emoji": "⚔️",
-      "description": "Battle Power boost from 0 to 200k.",
-      "price": "0 - 200k BP\nPrice is discussed with a manager in your ticket"
+      "description": "Combat Power boost from 0 to 350K.",
+      "price": "0 - 350K CP\nPrice is discussed with a manager in your ticket"
     },
     {
       "id": "dungeon",
@@ -159,25 +160,26 @@
           },
           {
             "label": "Normal (Pilot)",
-            "price": "$2 per run"
+            "price": "$3 per run"
           },
           {
             "label": "Hard (Self-play)",
-            "price": "$5 per run"
+            "price": "$4 per run"
           },
           {
             "label": "Hard (Pilot)",
             "price": "$4 per run"
           }
         ]
-      }
+      },
+      "price_layout": "by_mode"
     },
     {
       "id": "ludra_farm",
       "name": "Ludra Farm",
       "emoji": "🐉",
-      "description": "Piloted clears on all difficulties. Hard Self-play is also available.",
-      "price": "Piloted raid clears / Hard Self-play",
+      "description": "Pilot on all difficulties. Self-play on Normal and Hard.",
+      "price": "Pilot or Self-play",
       "options": {
         "title": "Choose Ludra difficulty and play mode",
         "choices": [
@@ -187,18 +189,27 @@
           },
           {
             "label": "Normal (Pilot)",
-            "price": "$30 per run · Cleric/Chanter 190K+ CP · Others 220K+ CP · Below: custom quote in ticket"
+            "price": "$30 per run",
+            "min_cp": "180K+ CP"
+          },
+          {
+            "label": "Normal (Self-play)",
+            "min_cp": "180K+ CP",
+            "price": "$40 per run"
           },
           {
             "label": "Hard (Pilot)",
-            "price": "$50 per run · Cleric/Chanter 230K+ CP · Others 250K+ CP · Below: custom quote in ticket"
+            "price": "$50 per run",
+            "min_cp": "200K+ CP"
           },
           {
             "label": "Hard (Self-play)",
-            "price": "$70 per run"
+            "price": "$70 per run",
+            "min_cp": "200K+ CP"
           }
         ]
-      }
+      },
+      "price_layout": "by_mode"
     },
     {
       "id": "kaisinel_kill",
@@ -224,7 +235,8 @@
             "price": "$25 per run"
           }
         ]
-      }
+      },
+      "hide_from_price_list": true
     },
     {
       "id": "abyss_farm",
@@ -326,11 +338,11 @@
           },
           {
             "label": "Stage 1 (Pilot)",
-            "price": "$2 per run"
+            "price": "$3 per run"
           },
           {
             "label": "Stage 2 (Self-play)",
-            "price": "$4 per run"
+            "price": "$3 per run"
           },
           {
             "label": "Stage 2 (Pilot)",
@@ -338,14 +350,15 @@
           },
           {
             "label": "Stage 3 (Self-play)",
-            "price": "$6 per run"
+            "price": "$4 per run"
           },
           {
             "label": "Stage 3 (Pilot)",
             "price": "$4 per run"
           }
         ]
-      }
+      },
+      "price_layout": "by_mode"
     },
     {
       "id": "personal_coaching",
@@ -372,7 +385,7 @@
   "panel": {
     "banner": "",
     "title": "GH Aion Shop",
-    "subtitle": "Aion 2 services: Kinah, Gear Score, Battle Power and Dungeons.",
+    "subtitle": "Aion 2 services: Kinah, Gear Score, Combat Power and Dungeons.",
     "sections": [
       {
         "text": "**First time here?**\n-# Press «Info» to see how an order works.",

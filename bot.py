@@ -425,6 +425,27 @@ def grouped_play_mode_prices(choices: list[dict]) -> str | None:
     return " · ".join(f"{mode}: **{next(iter(prices[mode]))}**" for mode in modes)
 
 
+def play_mode_rows(choices):
+    rows = {}
+    requirements = {}
+    for option in choices:
+        name, _, mode = option["label"].rpartition(" (")
+        rows.setdefault(name, {})[mode.rstrip(")")] = option["price"].removesuffix(" per run")
+        if option.get("min_cp"):
+            requirements[name] = option["min_cp"]
+    shared = all(set(modes) == {"Pilot", "Self-play"} and len(set(modes.values())) == 1
+                 for modes in rows.values())
+    lines = ["🎮 **Self-Play & Pilot — Same Price**"] if shared else ["Prices per run"]
+    for name, modes in rows.items():
+        if shared:
+            lines.append(f"🔹 {name} — **{modes['Pilot']}** / run")
+        else:
+            cp = f" · {requirements[name]}" if name in requirements else ""
+            rates = "  |  ".join(f"{mode} **{price}**" for mode, price in modes.items())
+            lines.append(f"**{name}**{cp}\n{rates}")
+    return ("\n" if shared else "\n\n").join(lines)
+
+
 def build_prices_embed() -> discord.Embed:
     """Прайс из config.json: услуги и их варианты с ценами."""
     embed = discord.Embed(title="💰 Price list", colour=accent())
@@ -435,7 +456,11 @@ def build_prices_embed() -> discord.Embed:
         price = "\n".join(f"**{line}**" for line in s.get("price", "on request").split("\n"))
         group_label = s.get("price_list_group_label")
         grouped = grouped_play_mode_prices(choices) if group_label else None
-        if grouped:
+        if s.get("hide_from_price_list"):
+            continue
+        if s.get("price_layout") == "by_mode":
+            wide.append((title, play_mode_rows(choices), False))
+        elif grouped:
             wide.append((title, f"{group_label}: {grouped}", False))
         elif any(o.get("price") for o in choices) and not any(o.get("column") for o in choices):
             # свои цены у вариантов, без колонок — компактный список «Stage 1 · 4$»
