@@ -32,39 +32,6 @@
   ],
   "services": [
     {
-      "id": "kinah",
-      "hide_from_price_list": true,
-      "name": "Kinah",
-      "emoji": "💰",
-      "description": "Fast Kinah delivery.",
-      "price": "Price is discussed with a manager in your ticket",
-      "options": {
-        "title": "Choose amount",
-        "choices": [
-          {
-            "label": "10kk",
-            "price": ""
-          },
-          {
-            "label": "50kk",
-            "price": ""
-          },
-          {
-            "label": "100kk",
-            "price": ""
-          },
-          {
-            "label": "500kk",
-            "price": ""
-          },
-          {
-            "label": "Other amount",
-            "price": ""
-          }
-        ]
-      }
-    },
-    {
       "id": "gear_score",
       "name": "Gear Score",
       "emoji": "🛡️",
@@ -219,26 +186,6 @@
       "price": "$10 per kill"
     },
     {
-      "id": "corroded_decontamination",
-      "name": "Corroded Decontamination",
-      "emoji": "🧪",
-      "description": "Play your own character or have a booster complete the run for you.",
-      "options": {
-        "title": "Choose a play mode",
-        "choices": [
-          {
-            "label": "Self-play",
-            "price": "$35 per run"
-          },
-          {
-            "label": "Pilot",
-            "price": "$25 per run"
-          }
-        ]
-      },
-      "hide_from_price_list": true
-    },
-    {
       "id": "abyss_farm",
       "name": "Abyss farm",
       "emoji": "🌀",
@@ -385,7 +332,7 @@
   "panel": {
     "banner": "",
     "title": "GH Aion Shop",
-    "subtitle": "Aion 2 services: Kinah, Gear Score, Combat Power and Dungeons.",
+    "subtitle": "Aion 2 services: Gear Score, Combat Power and Dungeons.",
     "sections": [
       {
         "text": "**First time here?**\n-# Press «Info» to see how an order works.",
