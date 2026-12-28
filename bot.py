@@ -442,7 +442,8 @@ def play_mode_rows(choices):
         else:
             cp = f" · {requirements[name]}" if name in requirements else ""
             rates = "  |  ".join(f"{mode} **{price}**" for mode, price in modes.items())
-            lines.append(f"**{name}**{cp}\n{rates}")
+            icon = {"Easy": "🟢", "Normal": "🟡", "Hard": "🔴"}.get(name, "🔹")
+            lines.append(f"{icon} **{name}**{cp}\n{rates}")
     return ("\n" if shared else "\n\n").join(lines)
 
 
