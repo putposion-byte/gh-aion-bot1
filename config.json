@@ -262,6 +262,13 @@
       "price": "18$"
     },
     {
+      "id": "first_continent_dungeons",
+      "name": "First Continent Dungeons",
+      "emoji": "🏰",
+      "description": "Clear all dungeons on the first continent. The price covers the full set.",
+      "price": "18$"
+    },
+    {
       "id": "transcendence",
       "name": "Arcanis or Deus",
       "emoji": "✨",
