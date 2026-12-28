@@ -937,7 +937,7 @@ async def sync_logos(client, guild):
 
 
 # A fixed UTC deadline prevents reconnects from restarting the one-hour window.
-GAME_REQUIRED_AT = 1798453188
+GAME_REQUIRED_AT = 1798449900
 game_window_status = "Проверка обязательности выбора игры…"
 
 
